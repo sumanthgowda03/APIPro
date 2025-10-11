@@ -1,3 +1,5 @@
+// src/components/UserProfileForm.tsx
+
 import React, { useState } from 'react';
 import { User, Briefcase, GraduationCap, Code, Palette, Users, Building, ArrowRight, CheckCircle } from 'lucide-react';
 
@@ -15,6 +17,9 @@ interface Props {
 
 const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
   const [step, setStep] = useState(1);
+  const [loading, setLoading] = useState(false); // New loading state
+  const [error, setError] = useState<string | null>(null); // New error state
+  
   const [profile, setProfile] = useState<UserProfile>({
     name: '',
     role: '',
@@ -23,6 +28,8 @@ const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
     interests: []
   });
 
+  // ... (roles, experienceLevels, interests arrays remain the same) ...
+  
   const roles = [
     { id: 'developer', name: 'Software Developer', icon: Code, description: 'Building and maintaining applications' },
     { id: 'qa', name: 'QA Engineer', icon: CheckCircle, description: 'Testing and quality assurance' },
@@ -55,11 +62,56 @@ const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
     'Agile Development'
   ];
 
-  const handleNext = () => {
+  // 💥 MODIFIED: Now an async function to handle API calls
+  const handleNext = async () => {
     if (step < 4) {
       setStep(step + 1);
+      setError(null); // Clear previous errors
     } else {
-      onProfileComplete(profile);
+      // 🚀 STEP 4: Submit to Backend API
+
+      // ⚠️ Create the payload, including required but uncollected fields
+      const dataToSend = {
+        // Mapping 'name' to 'fullName'
+        fullName: profile.name, 
+        // Auto-generate placeholder values for required fields
+        email: profile.name.toLowerCase().replace(/\s/g, '_') + '@apipro-temp.com', 
+        password: 'TemporarySecurePassword123', 
+        phoneNumber: '', // Not collected by form, so leave empty
+        // Mapping form fields to schema fields
+        role: profile.role,
+        purpose: `Exp: ${profile.experience}, Company: ${profile.company}, Interests: ${profile.interests.join(', ')}`,
+      };
+      
+      setLoading(true);
+      setError(null);
+
+      try {
+        const response = await fetch('http://localhost:5000/api/profiles', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(dataToSend),
+        });
+
+        const result = await response.json();
+
+        if (response.ok) {
+          // Success (Status 201)
+          console.log("✅ Profile successfully saved to MongoDB:", result);
+          onProfileComplete(profile);
+        } else {
+          // API returned an error (Status 400 or 500)
+          setError(result.message || result.error || 'Failed to save profile: Unknown API Error.');
+        }
+      } catch (e) {
+        // Network error (e.g., server is not running on port 5000)
+        setError('Network Error: Could not connect to the API server.');
+        console.error("Network Error:", e);
+      } finally {
+        setLoading(false);
+      }
     }
   };
 
@@ -83,7 +135,7 @@ const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
       case 1: return profile.name.trim().length > 0;
       case 2: return profile.role.length > 0;
       case 3: return profile.experience.length > 0;
-      case 4: return true; // Interests are optional
+      case 4: return true; 
       default: return false;
     }
   };
@@ -91,7 +143,7 @@ const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 flex items-center justify-center p-4">
       <div className="max-w-2xl w-full">
-        {/* Progress Bar */}
+        {/* ... (Progress Bar remains the same) ... */}
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm font-medium text-gray-600">Step {step} of 4</span>
@@ -106,9 +158,12 @@ const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
         </div>
 
         <div className="bg-white rounded-2xl shadow-xl p-8">
+          {/* ... (Step 1, 2, 3, 4 contents remain the same) ... */}
+
           {/* Step 1: Name */}
           {step === 1 && (
             <div className="text-center">
+              {/* ... (content) ... */}
               <div className="p-4 bg-indigo-100 rounded-2xl inline-block mb-6">
                 <User className="w-12 h-12 text-indigo-600" />
               </div>
@@ -231,6 +286,13 @@ const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
               </div>
             </div>
           )}
+          
+          {/* ❌ NEW: Error Display Block */}
+          {error && (
+            <div className="mt-6 p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+              **Error Saving Profile:** {error}
+            </div>
+          )}
 
           {/* Navigation */}
           <div className="flex justify-between items-center mt-8 pt-6 border-t border-gray-200">
@@ -246,16 +308,17 @@ const UserProfileForm: React.FC<Props> = ({ onProfileComplete }) => {
               Back
             </button>
             
+            {/* 💥 MODIFIED: Updated button to use loading state */}
             <button
               onClick={handleNext}
-              disabled={!isStepValid()}
+              disabled={!isStepValid() || loading}
               className={`inline-flex items-center px-6 py-3 rounded-lg font-medium transition-all duration-200 ${
-                isStepValid()
+                isStepValid() && !loading
                   ? 'bg-indigo-600 text-white hover:bg-indigo-700 transform hover:scale-105'
                   : 'bg-gray-300 text-gray-500 cursor-not-allowed'
               }`}
             >
-              {step === 4 ? 'Complete Setup' : 'Continue'}
+              {step === 4 ? (loading ? 'Saving...' : 'Complete Setup') : 'Continue'}
               <ArrowRight className="w-4 h-4 ml-2" />
             </button>
           </div>
