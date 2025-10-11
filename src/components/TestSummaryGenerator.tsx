@@ -1,182 +1,219 @@
-import React, { useState } from 'react';
-import { FileText, Download, Share, TrendingUp, AlertTriangle, CheckCircle, Clock } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { FileText, Download, TrendingUp, AlertTriangle, CheckCircle, Clock } from 'lucide-react';
 
-// --- Type Definitions (FIXED to include 'scenario') ---
-
-interface TestCase {
-    id: string;
-    name: string;
-    description: string;
-    scenario: string; // <-- FIX: Added the missing scenario property
-    method: string;
-    endpoint: string;
-    category: 'positive' | 'negative' | 'boundary' | 'security' | 'performance';
-    priority: 'high' | 'medium' | 'low';
-    expectedStatus: number;
-    testData: any;
-    tags: string[];
+// --- Type Definitions (Must match the data structure used by TestRunner) ---
+interface TestCase { 
+    id: string; 
+    name: string; 
+    description: string; 
+    scenario: string; 
+    method: string; 
+    endpoint: string; 
+    category: 'positive' | 'negative' | 'boundary' | 'security' | 'performance'; 
+    priority: 'high' | 'medium' | 'low'; 
+    expectedStatus: number; 
+    testData: any; 
+    tags: string[]; 
 }
 
-interface TestResult {
-    id: string;
-    testCase: TestCase;
-    status: 'passed' | 'failed' | 'skipped';
-    duration: number;
-    response?: {
-        status: number;
-        body: any;
-        headers: Record<string, string>;
-    };
-    error?: string;
-    assertions: {
-        description: string;
-        passed: boolean;
-        error?: string;
-    }[];
+interface TestResult { 
+    id: string; 
+    testCase: TestCase; 
+    status: 'passed' | 'failed' | 'skipped'; 
+    duration: number; 
+    response?: { 
+        status: number; 
+        body: any; 
+        headers: Record<string, string>; 
+    }; 
+    error?: string; 
+    assertions: { 
+        description: string; 
+        passed: boolean; 
+        error?: string; 
+    }[]; 
 }
 
-interface Props {
-    testResults: TestResult[];
-    apiSpec: any;
+interface ApiSpec { 
+    info: { title: string }; 
+    paths: Record<string, any>; 
+}
+
+interface Props { 
+    testResults: TestResult[]; 
+    apiSpec: ApiSpec | null; 
 }
 
 const TestSummaryGenerator: React.FC<Props> = ({ testResults, apiSpec }) => {
-    const [summaryType, setSummaryType] = useState<'executive' | 'technical' | 'detailed'>('detailed');
+    
+    // --- Core Calculations (Memoized for efficiency) ---
+    const {
+        totalTests, passedTests, failedTests, passRate, totalDurationMs, avgDuration,
+        criticalIssues, totalEndpoints
+    } = useMemo(() => {
+        const totalTests = testResults.length;
+        const passedTests = testResults.filter(r => r.status === 'passed').length;
+        const failedTests = testResults.filter(r => r.status === 'failed').length;
+        const passRate = totalTests > 0 ? Math.round((passedTests / totalTests) * 100) : 0;
+        const totalDurationMs = testResults.reduce((sum: number, r) => sum + r.duration, 0);
+        const avgDuration = totalTests > 0 ? Math.round(totalDurationMs / totalTests) : 0;
+        const totalEndpoints = apiSpec?.paths ? Object.keys(apiSpec.paths).length : 0;
 
-    // Helper function to safely stringify and format test data for markdown code blocks
+        const criticalIssues = testResults.filter(r =>
+            r.status === 'failed' &&
+            (r.testCase.category === 'security' || r.testCase.priority === 'high')
+        );
+
+        return {
+            totalTests, passedTests, failedTests, passRate, totalDurationMs, avgDuration,
+            criticalIssues, totalEndpoints
+        };
+    }, [testResults, apiSpec]);
+
+    // --- Helper Functions ---
     const formatTestData = (data: any): string => {
         if (!data) return 'No Request Body/Query Data (e.g., GET/DELETE)';
         try {
-            // Check if data is empty for non-POST/PUT requests
             if (Object.keys(data).length === 0 && (typeof data === 'object' && data !== null)) return 'No Request Body/Query Data (e.g., GET/DELETE)';
             return JSON.stringify(data, null, 4);
         } catch (e) {
             return 'Unserializable Data';
         }
     };
-    
-    // Helper function to generate the Executive Summary block
-    const generateExecutiveSummaryBlock = (passRate: number, totalTests: number, passedTests: number, failedTests: number, avgDuration: number, criticalIssues: any, failedTestsByCategory: any): string => {
-        return `# 📄 API Testing Executive Summary
+
+    // ----------------------------------------------------------------------
+    // --- REPORT 1: API Specification & Export Summary (The File Report) ---
+    // ----------------------------------------------------------------------
+    const generateTestSpecificationReport = (): string => {
+        const totalGenerated = testResults.length; 
+        const endpointsWithTests = new Set(testResults.map(r => r.testCase.endpoint)).size;
+
+        return `# 📝 API Specification & Export Summary (Planning Report)
+
+## 📑 API Specification Overview (The File)
+
+This section reports on the definition and intended coverage derived directly from the **OpenAPI/Swagger file** provided.
+
+| Metric | Value |
+| :--- | :--- |
+| **API Title** | ${apiSpec?.info?.title || 'Unknown API'} |
+| **Total Endpoints Defined in Spec** | **${totalEndpoints}** |
+| **Endpoints Covered by Generated Tests** | ${endpointsWithTests} |
+| **Total Test Cases Generated** | **${totalGenerated}** |
+
+---
+
+## 💾 Test Suite Export Capability
+
+The generated test cases can be exported for execution in external environments like Postman/Newman, ensuring portability and continuous integration support.
+
+- **Export Format**: Postman Collection (v2.1) / Newman compatible JSON.
+- **Export Status**: **Ready for Export.**
+- **Integration Note**: The export contains **${totalGenerated}** structured test requests and assertions.
+
+---
+
+## 🔬 Breakdown of Test Intent (Planning Phase)
+${Array.from(new Set(testResults.map(r => r.testCase.category))).map(category => {
+    const count = testResults.filter(r => r.testCase.category === category).length;
+    return `- **${category.charAt(0).toUpperCase() + category.slice(1)}**: ${count} planned tests`;
+}).join('\n')}
+`;
+    };
+
+    // ----------------------------------------------------------------------
+    // --- REPORT 2: Detailed Execution Report (The Live Test Report) ---
+    // ----------------------------------------------------------------------
+    const generateExecutionReport = (): string => {
+        const executiveSummary = `# 📄 Test Execution Health Check
 
 ## Overall Health Score: ${passRate >= 90 ? '🟢 Excellent' : passRate >= 70 ? '🟡 Good' : '🔴 Needs Attention'} (${passRate}%)
-
-### Key Findings
-Your API testing suite ran **${totalTests} tests** with a **${passRate}% success rate**. ${
-  passRate >= 90 
-    ? 'Your API is performing exceptionally well with minimal issues detected.'
-    : passRate >= 70
-    ? 'Your API shows good performance but has some areas that need attention.'
-    : 'Your API has significant issues that require immediate attention.'
-}
 
 ### Performance Overview
 - **Average Response Time**: ${avgDuration}ms ${avgDuration < 500 ? '(Excellent)' : avgDuration < 1000 ? '(Good)' : '(Needs Improvement)'}
 - **Tests Passed**: ${passedTests} out of ${totalTests}
-- **Critical Issues**: ${criticalIssues.length} ${criticalIssues.length === 0 ? '✅' : '⚠️'}
+- **Critical Issues (High Priority/Security Failures)**: ${criticalIssues.length} ${criticalIssues.length === 0 ? '✅' : '⚠️'}
+`;
 
-### Business Impact
-${passRate >= 90 
-  ? '✅ **Low Risk**: Your API is ready for production with minimal concerns.'
-  : passRate >= 70
-  ? '⚠️ **Medium Risk**: Address failing tests before production deployment.'
-  : '🚨 **High Risk**: Significant issues detected that could impact user experience.'
-}
+        // --- DYNAMIC FAILURE ANALYSIS ---
+        const failureAnalysis = failedTests === 0 
+            ? '### All high-priority tests passed! The system shows a high level of resilience. ✅' 
+            : testResults.filter(r => r.status === 'failed').map(r => {
+                const actualStatus = r.response?.status || 'N/A';
+                const expectedStatus = r.testCase.expectedStatus;
+                let failureContext;
+                let suggestedCause;
 
-### Immediate Actions Required
-${failedTests === 0 
-  ? '• Continue monitoring and maintain current quality standards\n• Consider adding more edge case testing'
-  : `• Fix ${failedTests} failing tests immediately\n• Focus on ${Object.keys(failedTestsByCategory)[0] || 'validation'} issues first\n• Review error handling and data validation`
-}
+                if (r.error) {
+                    // Scenario 1: Network/System Error
+                    failureContext = `**NETWORK/SYSTEM ERROR:** The test was terminated before an API response was received. Error: \`${r.error}\``;
+                    suggestedCause = 'Check that the API server is running, the Base URL is correct, and network access is not blocked (e.g., by CORS or firewall). This is NOT an API logical error.';
+                } else if (actualStatus !== expectedStatus) {
+                    // Scenario 2: HTTP Status Code Mismatch
+                    failureContext = `The API returned status **${actualStatus}**, but the test expected **${expectedStatus}**. This is a direct failure of the primary test objective.`;
+                    suggestedCause = r.testCase.category === 'negative' 
+                        ? `The server failed to enforce validation, likely returning a 200 or 500 when the negative case expected ${expectedStatus}.`
+                        : r.testCase.category === 'security'
+                        ? 'The security policy was bypassed (e.g., returned 200 instead of 401/403).'
+                        : 'A fault in the endpoint routing or business logic for a successful transaction.';
+                } else {
+                    // Scenario 3: Assertion Failure (Status is OK, but body/logic is wrong)
+                    failureContext = `The API returned the correct status code (${expectedStatus}), but failed internal validation of the response body or headers.`;
+                    suggestedCause = 'The API response body or headers do not conform to the expected schema or business logic output (e.g., missing a required field or providing a null value).';
+                }
 
-### Next Steps
-1. ${failedTests > 0 ? 'Address critical failures' : 'Expand test coverage'}
-2. ${avgDuration > 1000 ? 'Optimize API performance' : 'Implement continuous monitoring'}
-3. ${criticalIssues.length > 0 ? 'Review security vulnerabilities' : 'Add security testing scenarios'}`;
-    };
+                return `### ❌ FAILED: ${r.testCase.name}
+- **Endpoint Tested**: \`${r.testCase.method} ${r.testCase.endpoint}\`
+- **Scenario**: ${r.testCase.scenario}
+- **Category / Priority**: ${r.testCase.category.toUpperCase()} / **${r.testCase.priority.toUpperCase()}**
 
-    const generatePlainEnglishSummary = (): string => {
-        // --- Input Validation and Base Calculations (Fixes TS errors) ---
-        if (!testResults || testResults.length === 0) {
-            return "Test results are not available. Please run the tests first.";
-        }
+#### 🛑 Summary of Failure (Why it failed):
+${failureContext}
+The issue is likely related to: **${suggestedCause}**
 
-        const totalTests = testResults.length;
-        const passedTests = testResults.filter(r => r.status === 'passed').length;
-        const failedTests = testResults.filter(r => r.status === 'failed').length;
-        const passRate = totalTests > 0 ? Math.round((passedTests / totalTests) * 100) : 0;
-        
-        // FIX: Explicitly type 'sum' as number
-        const totalDurationMs = testResults.reduce((sum: number, r) => sum + r.duration, 0);
-        const avgDuration = totalTests > 0 ? Math.round(totalDurationMs / totalTests) : 0;
+| Detail | Value |
+| :--- | :--- |
+| **Actual Status Received** | **${actualStatus}** (Expected: ${expectedStatus}) |
+| **Duration** | ${r.duration}ms |
 
-        const failedTestsByCategory = testResults
-            .filter(r => r.status === 'failed')
-            .reduce((acc, r) => {
-                const category = r.testCase.category;
-                acc[category] = (acc[category] || 0) + 1;
-                return acc;
-            }, {} as Record<string, number>);
+- **Failing Assertions**:
+${r.assertions.filter((a: any) => !a.passed).map((a: any) => `  * **Failed Condition**: \`${a.description}\` (Error: ${a.error || 'N/A'})`).join('\n')}
 
-        const criticalIssues = testResults.filter(r => 
-            r.status === 'failed' && 
-            (r.testCase.category === 'security' || r.testCase.priority === 'high')
-        );
-        
-        const executiveBlock = generateExecutiveSummaryBlock(passRate, totalTests, passedTests, failedTests, avgDuration, criticalIssues, failedTestsByCategory);
+---
+`
+        }).join('\n');
 
-        // --- Executive Summary Output ---
-        if (summaryType === 'executive') {
-            return executiveBlock;
-        }
+        // --- DYNAMIC SUCCESS ANALYSIS ---
+        const successAnalysis = passedTests === 0
+            ? '### No tests passed. Review API configuration and base URL.'
+            : testResults.filter(r => r.status === 'passed').map(r => {
+                const actualStatus = r.response?.status || r.testCase.expectedStatus;
 
-        // --- Technical Report Output ---
-        if (summaryType === 'technical') {
-            return `# Technical API Test Report
+                return `### ✅ PASSED: ${r.testCase.name}
+- **Endpoint Tested**: \`${r.testCase.method} ${r.testCase.endpoint}\`
+- **Scenario**: ${r.testCase.scenario}
+- **Category / Priority**: ${r.testCase.category.toUpperCase()} / **${r.testCase.priority.toUpperCase()}**
 
-## Test Execution Summary
-- **Total Test Cases**: ${totalTests}
-- **Execution Time**: ${Math.round(totalDurationMs / 1000)}s
-- **Pass Rate**: ${passRate}% (${passedTests}/${totalTests})
-- **API Endpoints Tested**: ${new Set(testResults.map(r => r.testCase.endpoint)).size}
+#### 🟢 Summary of Success (Why it passed):
+The test passed because the API successfully processed the request, returned the **expected status code of ${actualStatus}**, and **${r.assertions.length} checks** on the response body/headers were validated. This confirms the API is compliant with the expected **${r.testCase.category}** flow for this scenario.
 
-## Test Categories Breakdown
-${Object.entries(
-    testResults.reduce((acc, r) => {
-        const category = r.testCase.category;
-        if (!acc[category]) acc[category] = { total: 0, passed: 0, failed: 0 };
-        acc[category].total++;
-        if (r.status === 'passed') acc[category].passed++;
-        if (r.status === 'failed') acc[category].failed++;
-        return acc;
-    }, {} as Record<string, any>)
-).map(([category, stats]) => 
-    `- **${category.charAt(0).toUpperCase() + category.slice(1)}**: ${stats.passed}/${stats.total} passed (${Math.round(stats.passed/stats.total*100)}%)`
-).join('\n')}
+| Detail | Value |
+| :--- | :--- |
+| **Actual Status Received** | **${actualStatus}** |
+| **Duration** | ${r.duration}ms |
 
-## Performance Metrics
-- **Average Response Time**: ${avgDuration}ms
-- **Fastest Response**: ${Math.min(...testResults.map(r => r.duration))}ms
-- **Slowest Response**: ${Math.max(...testResults.map(r => r.duration))}ms
-- **Timeout Failures**: ${testResults.filter(r => r.duration > 5000).length}
+- **Assertions Passed**: ${r.assertions.length} checks successfully validated.
 
-## Failed Tests Analysis
-${failedTests === 0 ? 'No failed tests detected. ✅' : 
-    testResults.filter(r => r.status === 'failed').map(r => 
-        `- **${r.testCase.name}**: ${r.error || 'Assertion failure'}`
-    ).join('\n')
-}
-`; // Shortened technical report for focus, as the Detailed Analysis is the main goal.
-        }
+---
+`;
+            }).join('\n');
 
-        // --- DETAILED ANALYSIS (PROFESSIONAL 3-4 PAGE REPORT) OUTPUT ---
-        return `# 📋 Comprehensive API Test Analysis Report
 
-${executiveBlock}
+        return `${executiveSummary}
 
 ---
 
-## 📊 Test Execution Totals & Metrics
+## 📊 Execution Totals & Quality Metrics
 
 | Metric | Value |
 | :--- | :--- |
@@ -185,157 +222,57 @@ ${executiveBlock}
 | **Tests Failed** | **${failedTests}** |
 | **Success Rate** | **${passRate}%** |
 | **Total Duration** | ${Math.round(totalDurationMs / 1000)} seconds |
-| **Average Test Duration** | ${avgDuration}ms |
 
 ---
 
-## 🚨 Detailed Test Results: Failures (Focus for Immediate Action)
+## 🚨 Detailed Failure Analysis (Live URL Failures)
 
-${failedTests === 0 ? '### All tests passed! The system shows a high level of resilience. ✅' : testResults.filter(r => r.status === 'failed').map(r => {
-  const failureInterpretation = r.testCase.category === 'negative'
-      ? `Interpretation: This **${r.testCase.category.toUpperCase()}** test was designed to ensure the API properly rejects bad or missing data. The failure indicates the system either accepted invalid input or failed to return the expected error code of ${r.testCase.expectedStatus}.`
-      : r.testCase.category === 'security'
-      ? `Interpretation: This **${r.testCase.category.toUpperCase()}** test indicates a potential vulnerability. The system was expected to block unauthorized access with a ${r.testCase.expectedStatus} status but failed one or more security assertions.`
-      : r.testCase.category === 'performance'
-      ? `Interpretation: This **${r.testCase.category.toUpperCase()}** test failed because the API response time of ${r.duration}ms exceeded the critical threshold (usually 2000ms). The API endpoint requires immediate optimization.`
-      : r.testCase.category === 'boundary'
-      ? `Interpretation: This **${r.testCase.category.toUpperCase()}** test failed to return the required ${r.testCase.expectedStatus} when searching for a non-existent resource, potentially indicating broken routing or error handling logic.`
-      : `Interpretation: This **${r.testCase.category.toUpperCase()}** test failed its core success check. The API call did not return the expected status of ${r.testCase.expectedStatus}, suggesting a severe bug or environmental issue.`;
+${failureAnalysis}
 
-  return `### ❌ ${r.testCase.name} (Test ID: ${r.id})
-- **Test Description**: ${r.testCase.description}
-- **Scenario**: ${r.testCase.scenario}
+---
 
-| Detail | Value |
-| :--- | :--- |
-| **Endpoint Tested** | \`${r.testCase.method} ${r.testCase.endpoint}\` |
-| **Category / Priority** | ${r.testCase.category.toUpperCase()} / **${r.testCase.priority.toUpperCase()}** |
-| **Actual Status Received** | **${r.response?.status || 'No HTTP Status Received'}** (Expected: ${r.testCase.expectedStatus}) |
-| **Duration** | ${r.duration}ms |
-| **Tags** | ${r.testCase.tags.join(', ')} |
+## 🟢 Detailed Success Analysis (Live URL Successes)
 
-#### 📝 Failure Interpretation:
-${failureInterpretation}
+${successAnalysis}
 
-#### 🛑 Failing Input Data (The exact payload that caused the failure):
-\`\`\`json
-${formatTestData(r.testCase.testData)}
-\`\`\`
+---
 
-#### 📊 Failed Assertions Breakdown:
-- **High-Level Error**: ${r.error || 'Assertion failures detected in response validation.'}
-- **Failed Conditions**:
-${r.assertions.filter((a: any) => !a.passed).map((a: any) => `  * **Failed Condition**: \`${a.description}\``).join('\n')}
+## ✨ Strategic Action Plan
+1. **Immediate Action (Priority 1)**: Focus on fixing all ${failedTests} failed tests, starting with the **${criticalIssues.length} Critical Issues** (High Priority/Security).
+2. **Performance Review**: Optimize endpoints with an average response time over 1000ms.
 `;
-}).join('\n\n---\n\n')}
+    };
 
----
-
-## 🟢 Detailed Test Results: Successes (Baseline for Valid Operations)
-
-${passedTests === 0 ? '### No tests passed. Review configuration or API health.' : testResults.filter(r => r.status === 'passed').map(r => {
-    const successInterpretation = r.testCase.category === 'positive'
-        ? `Interpretation: This **${r.testCase.category.toUpperCase()}** test successfully validated the core functionality of this endpoint, proving the API correctly processed the provided data and returned the expected ${r.testCase.expectedStatus} status.`
-        : r.testCase.category === 'security'
-        ? `Interpretation: This **${r.testCase.category.toUpperCase()}** test successfully confirmed that when proper authorization is provided, the request is processed correctly and access is granted.`
-        : r.testCase.category === 'performance'
-        ? `Interpretation: This **${r.testCase.category.toUpperCase()}** test passed, confirming the response time (${r.duration}ms) is well within acceptable performance limits.`
-        : `Interpretation: This **${r.testCase.category.toUpperCase()}** test passed all assertions, confirming that the system behaves as expected under this specific, non-standard condition (e.g., proper creation/retrieval of resources).`;
-
-    return `### ✅ ${r.testCase.name} (Test ID: ${r.id})
-- **Test Description**: ${r.testCase.description}
-- **Scenario**: ${r.testCase.scenario}
-
-| Detail | Value |
-| :--- | :--- |
-| **Endpoint Tested** | \`${r.testCase.method} ${r.testCase.endpoint}\` |
-| **Category** | ${r.testCase.category.toUpperCase()} |
-| **Actual Status Received** | **${r.response?.status || r.testCase.expectedStatus}** |
-| **Duration** | ${r.duration}ms |
-| **Tags** | ${r.testCase.tags.join(', ')} |
-
-#### 🏅 Success Interpretation:
-${successInterpretation}
-
-#### 📥 Successful Input Data (The payload that resulted in success):
-\`\`\`json
-${formatTestData(r.testCase.testData)}
-\`\`\`
-
-#### 🏅 Assertions Passed:
-${r.assertions.map((a: any) => `* \`${a.description}\``).join('\n')}
-`;
-}).join('\n\n---\n\n')}
-
----
-
-## 📈 API Endpoint Health Analysis
-
-${Array.from(new Set(testResults.map(r => r.testCase.endpoint))).map(endpoint => {
-    const endpointTests = testResults.filter(r => r.testCase.endpoint === endpoint);
-    const endpointPassed = endpointTests.filter(r => r.status === 'passed').length;
-    // Fix: Explicitly type 'sum' as number in this local reduce too
-    const avgResponseTime = Math.round(endpointTests.reduce((sum: number, r) => sum + r.duration, 0) / endpointTests.length);
-    const endpointFailed = endpointTests.length - endpointPassed;
+    // --- Combined Download Handler ---
     
-    return `### 🔗 ${endpoint}
-- **Status**: ${endpointPassed === endpointTests.length ? '✅ Healthy' : '⚠️ Issues Detected'}
-- **Test Count**: ${endpointTests.length} tests run (${endpointPassed} Passed / ${endpointFailed} Failed)
-- **Avg. Response Time**: ${avgResponseTime}ms
-- **Methods Tested**: ${Array.from(new Set(endpointTests.map(r => r.testCase.method))).join(', ')}
-`;
-}).join('\n\n')}
+    const generateCombinedReport = () => {
+        const specificationReport = generateTestSpecificationReport();
+        const executionReport = generateExecutionReport();
+        
+        return `# 📝 Unified API Testing Report
+        
+## 1. API Specification and Export Status
+${specificationReport}
 
 ---
 
-## ✨ Quality & Strategic Recommendations
+## 2. Live Test Execution Results
+${executionReport}
 
-### Quality Metrics
-| Metric | Value |
-| :--- | :--- |
-| **Test Coverage (Endpoints)** | ${totalTests > 0 && Object.keys(apiSpec?.paths || {}).length > 0 ? Math.round((new Set(testResults.map(r => r.testCase.endpoint)).size / Object.keys(apiSpec.paths).length) * 100) : 0}% of API endpoints |
-| **Assertion Success Rate** | ${testResults.reduce((sum: number, r) => sum + r.assertions.length, 0) > 0 ? Math.round(testResults.reduce((sum: number, r) => sum + r.assertions.filter((a: any) => a.passed).length, 0) / testResults.reduce((sum: number, r) => sum + r.assertions.length, 0) * 100) : 0}% |
-| **Performance Score** | ${avgDuration < 500 ? 'A (Excellent)' : avgDuration < 1000 ? 'B (Good)' : avgDuration < 2000 ? 'C (Needs Improvement)' : 'D (Poor)'} |
-
-### Action Plan
-1. **Immediate Actions (High Priority)**:
-   - Fix all reported failures in the Security and High-Priority categories (${criticalIssues.length} issues).
-   - Use the **Failing Input Data** sections above to reproduce and debug errors quickly.
-2. **Short-term Improvements (Next Sprint)**:
-   - Enhance logging for endpoints showing poor average response times (${avgDuration > 1000 ? 'Optimize Performance' : 'N/A'}).
-   - Add specialized edge case scenarios to boundary testing.
-3. **Long-term Strategy**:
-   - Aim for 100% endpoint test coverage.
-   - Integrate automated contract testing into the CI/CD pipeline.
-   - Review and update all performance assertions (2000ms threshold) for critical user journeys.`;
+---
+        `;
     };
 
     const downloadSummary = () => {
-        const summary = generatePlainEnglishSummary();
+        const summary = generateCombinedReport();
+        const filename = `api-report-combined-${new Date().toISOString().split('T')[0]}.md`;
         const blob = new Blob([summary], { type: 'text/markdown' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `api-test-report-${summaryType}-${new Date().toISOString().split('T')[0]}.md`;
+        a.download = filename;
         a.click();
         URL.revokeObjectURL(url);
-    };
-
-    const shareSummary = async () => {
-        const summary = generatePlainEnglishSummary();
-        if (navigator.share) {
-            await navigator.share({
-                title: 'API Test Summary',
-                text: summary
-            });
-        } else {
-            // Fallback for environments without navigator.share
-            navigator.clipboard.writeText(summary).then(() => {
-                console.log('Summary copied to clipboard!');
-            }).catch(err => {
-                console.error('Could not copy summary to clipboard:', err);
-            });
-        }
     };
 
     if (testResults.length === 0) {
@@ -348,36 +285,18 @@ ${Array.from(new Set(testResults.map(r => r.testCase.endpoint))).map(endpoint =>
         );
     }
 
-    const totalTests = testResults.length;
-    const passedTests = testResults.filter(r => r.status === 'passed').length;
-    const failedTests = testResults.filter(r => r.status === 'failed').length;
-    const passRate = totalTests > 0 ? Math.round((passedTests / totalTests) * 100) : 0;
-    
-    const totalDurationMs = testResults.reduce((sum: number, r) => sum + r.duration, 0);
-    const avgDuration = totalTests > 0 ? Math.round(totalDurationMs / totalTests) : 0;
-
-
     return (
         <div className="space-y-6">
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
                 <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-semibold text-gray-900">Test Summary Generator</h3>
+                    <h3 className="text-lg font-semibold text-gray-900">Unified Test Summary Dashboard</h3>
                     <div className="flex items-center space-x-3">
-                        <select
-                            value={summaryType}
-                            onChange={(e) => setSummaryType(e.target.value as any)}
-                            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-indigo-500 focus:border-indigo-500"
-                        >
-                            <option value="detailed">Detailed Analysis (Verbose)</option>
-                            <option value="executive">Executive Summary</option>
-                            <option value="technical">Technical Report</option>
-                        </select>
                         <button
                             onClick={downloadSummary}
                             className="flex items-center px-3 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm"
                         >
                             <Download className="w-4 h-4 mr-2" />
-                            Download (.md)
+                            Download Combined (.md)
                         </button>
                         <button
                             onClick={() => window.print()}
@@ -389,7 +308,7 @@ ${Array.from(new Set(testResults.map(r => r.testCase.endpoint))).map(endpoint =>
                     </div>
                 </div>
 
-                {/* Quick Stats */}
+                {/* Quick Stats Block (Unchanged) */}
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
                     <div className="text-center p-4 bg-green-50 rounded-lg">
                         <CheckCircle className="w-8 h-8 text-green-600 mx-auto mb-2" />
@@ -416,16 +335,26 @@ ${Array.from(new Set(testResults.map(r => r.testCase.endpoint))).map(endpoint =>
                 </div>
             </div>
 
-            {/* Generated Summary */}
+            {/* --- REPORT BLOCK 1: Specification/Export Summary --- */}
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-                <h4 className="text-lg font-semibold text-gray-900 mb-4">
-                    {summaryType === 'executive' ? 'Executive Summary' : 
-                     summaryType === 'technical' ? 'Technical Report' : 
-                     'Detailed Analysis Report (Includes Data & Failures)'}
+                <h4 className="text-lg font-semibold text-gray-900 mb-4 border-b pb-2">
+                    1. API Specification and Export Status (Planning Phase)
                 </h4>
                 <div className="prose max-w-none">
                     <pre className="whitespace-pre-wrap text-sm text-gray-700 bg-gray-50 p-4 rounded-lg overflow-x-auto">
-                        {generatePlainEnglishSummary()}
+                        {generateTestSpecificationReport()}
+                    </pre>
+                </div>
+            </div>
+
+            {/* --- REPORT BLOCK 2: Execution Summary (Now with enhanced pass/fail explanations) --- */}
+            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                <h4 className="text-lg font-semibold text-gray-900 mb-4 border-b pb-2">
+                    2. Live Test Execution Results
+                </h4>
+                <div className="prose max-w-none">
+                    <pre className="whitespace-pre-wrap text-sm text-gray-700 bg-gray-50 p-4 rounded-lg overflow-x-auto">
+                        {generateExecutionReport()}
                     </pre>
                 </div>
             </div>
