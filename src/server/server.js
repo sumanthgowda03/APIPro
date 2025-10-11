@@ -20,7 +20,6 @@ const profileSchema = new mongoose.Schema({
   email: { type: String, required: true }, // Now explicitly required
   password: { type: String, required: true }, // Now explicitly required
   fullName: String,
-  phoneNumber: String,
   role: String,
   purpose: String,
 }, { timestamps: true });
