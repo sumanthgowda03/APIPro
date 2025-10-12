@@ -31,6 +31,7 @@ const TestRunner: React.FC<Props> = ({ testCases, apiSpec, onTestComplete }) => 
   const [results, setResults] = useState<TestResult[]>([]);
   const [currentTest, setCurrentTest] = useState<string | null>(null);
   const [baseUrl, setBaseUrl] = useState('https://api.example.com');
+  const [cicdRunning, setCicdRunning] = useState(false);
 
   const runTests = async () => {
     setIsRunning(true);
@@ -94,7 +95,6 @@ const TestRunner: React.FC<Props> = ({ testCases, apiSpec, onTestComplete }) => 
       // Execute assertions
       const assertions = testCase.assertions.map(assertion => {
         try {
-          // Simple assertion evaluation (in real implementation, use proper assertion library)
           const passed = evaluateAssertion(assertion, response, responseBody, duration);
           return {
             description: assertion,
@@ -130,7 +130,6 @@ const TestRunner: React.FC<Props> = ({ testCases, apiSpec, onTestComplete }) => 
   };
 
   const evaluateAssertion = (assertion: string, response: Response, body: any, duration: number): boolean => {
-    // Simple assertion evaluation - in real implementation, use proper assertion library
     if (assertion.includes('status') && assertion.includes('toBe')) {
       const expectedStatus = parseInt(assertion.match(/\d+/)?.[0] || '200');
       return response.status === expectedStatus;
@@ -205,6 +204,29 @@ const TestRunner: React.FC<Props> = ({ testCases, apiSpec, onTestComplete }) => 
     setCurrentTest(null);
   };
 
+  const runCICD = async () => {
+    setCicdRunning(true);
+    try {
+      const response = await fetch('/api/cicd/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      if (!response.ok) {
+        throw new Error(`CI/CD trigger failed: ${response.status}`);
+      }
+
+      const data = await response.json();
+      console.log('CI/CD Output:', data.output);
+      alert(`CI/CD Pipeline Completed\nOutput: ${data.output.slice(0, 200)}${data.output.length > 200 ? '...' : ''}`);
+    } catch (error) {
+      console.error('CI/CD Error:', error);
+      alert(`CI/CD Failed: ${error.message}`);
+    } finally {
+      setCicdRunning(false);
+    }
+  };
+
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'passed': return <CheckCircle className="w-4 h-4 text-green-500" />;
@@ -258,6 +280,14 @@ const TestRunner: React.FC<Props> = ({ testCases, apiSpec, onTestComplete }) => 
             >
               <Download className="w-4 h-4 mr-2" />
               Newman Collection
+            </button>
+            <button
+              onClick={runCICD}
+              disabled={cicdRunning || results.length === 0}
+              className="flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Play className="w-4 h-4 mr-2" />
+              Run CI/CD
             </button>
           </div>
         </div>
@@ -345,6 +375,16 @@ const TestRunner: React.FC<Props> = ({ testCases, apiSpec, onTestComplete }) => 
           <div className="flex items-center space-x-2">
             <Clock className="w-4 h-4 animate-spin" />
             <span>Running test...</span>
+          </div>
+        </div>
+      )}
+
+      {/* CI/CD Indicator */}
+      {cicdRunning && (
+        <div className="fixed bottom-4 right-4 bg-purple-600 text-white px-4 py-2 rounded-lg shadow-lg">
+          <div className="flex items-center space-x-2">
+            <Clock className="w-4 h-4 animate-spin" />
+            <span>Running CI/CD...</span>
           </div>
         </div>
       )}

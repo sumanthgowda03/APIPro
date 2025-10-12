@@ -32,8 +32,15 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
       Object.entries(pathItem).forEach(([method, operation]: [string, any]) => {
         if (!['get', 'post', 'put', 'patch', 'delete'].includes(method)) return;
 
+        // Determine status codes from the API spec
+        const successCode = Object.keys(operation.responses || {}).find(code => code.startsWith('2')) || '200';
+        const badRequestCode = Object.keys(operation.responses || {}).find(code => code === '400' || code === '422') || '400';
+        const notFoundCode = Object.keys(operation.responses || {}).find(code => code === '404') || '404';
+        const unauthorizedCode = Object.keys(operation.responses || {}).find(code => code === '401' || code === '403') || '401';
+
         // Generate positive test cases
         if (settings.includePositive) {
+          const testData = ['post', 'put', 'patch'].includes(method) ? generateValidTestData(operation, apiSpec) : null;
           testCases.push({
             id: `test-${testId++}`,
             name: `${method.toUpperCase()} ${path} - Success Case`,
@@ -42,12 +49,13 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
             method: method.toUpperCase(),
             endpoint: path,
             scenario: `Should return success when making valid ${method.toUpperCase()} request`,
-            expectedStatus: 200,
-            testData: method === 'post' || method === 'put' ? generateValidTestData(operation, apiSpec) : null,
+            expectedStatus: parseInt(successCode),
+            testData,
             assertions: [
-              'response.status).toBe(200',
-              'response.body).toBeDefined(',
-              'response.headers["content-type"]).toMatch(/json/)'
+              `response.status.toBe(${successCode})`,
+              'response.body.toBeDefined()',
+              'response.headers["content-type"].toMatch(/json/)',
+              ...generateResponseAssertions(operation, apiSpec, testData)
             ],
             priority: 'high',
             tags: ['api', 'success', method]
@@ -56,6 +64,7 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
 
         // Generate negative test cases
         if (settings.includeNegative) {
+          const invalidTestData = ['post', 'put', 'patch'].includes(method) ? generateInvalidTestData(operation, apiSpec) : null;
           testCases.push({
             id: `test-${testId++}`,
             name: `${method.toUpperCase()} ${path} - Invalid Request`,
@@ -64,12 +73,12 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
             method: method.toUpperCase(),
             endpoint: path,
             scenario: 'Should return error when making invalid request',
-            expectedStatus: 400,
-            testData: method === 'post' || method === 'put' ? { invalidField: 'invalid_value' } : null,
+            expectedStatus: parseInt(badRequestCode),
+            testData: invalidTestData,
             assertions: [
-              'response.status).toBe(400',
-              'response.body.error).toBeDefined(',
-              'response.body.message).toContain("validation")'
+              `response.status.toBe(${badRequestCode})`,
+              'response.body.error.toBeDefined()',
+              'response.body.message.toContain("validation")'
             ],
             priority: 'high',
             tags: ['api', 'error', 'validation', method]
@@ -81,25 +90,50 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
           testCases.push({
             id: `test-${testId++}`,
             name: `${method.toUpperCase()} ${path} - Not Found`,
-            description: `Verify 404 response for non-existent resource`,
+            description: `Verify ${notFoundCode} response for non-existent resource`,
             category: 'boundary',
             method: method.toUpperCase(),
             endpoint: path.replace(/\{[^}]+\}/g, 'nonexistent'),
             scenario: 'Should return 404 when resource does not exist',
-            expectedStatus: 404,
+            expectedStatus: parseInt(notFoundCode),
             testData: null,
             assertions: [
-              'response.status).toBe(404',
-              'response.body.error).toBeDefined(',
-              'response.body.message).toContain("not found")'
+              `response.status.toBe(${notFoundCode})`,
+              'response.body.error.toBeDefined()',
+              'response.body.message.toContain("not found")'
             ],
             priority: 'medium',
-            tags: ['api', 'boundary', '404', method]
+            tags: ['api', 'boundary', notFoundCode, method]
           });
         }
 
+        // Generate edge case test cases
+        if (settings.generateEdgeCases && ['post', 'put', 'patch'].includes(method)) {
+          const edgeCaseData = generateEdgeCaseTestData(operation, apiSpec);
+          if (edgeCaseData) {
+            testCases.push({
+              id: `test-${testId++}`,
+              name: `${method.toUpperCase()} ${path} - Edge Case`,
+              description: `Verify handling of edge case input for ${method.toUpperCase()} request to ${path}`,
+              category: 'edge',
+              method: method.toUpperCase(),
+              endpoint: path,
+              scenario: 'Should handle edge case input appropriately',
+              expectedStatus: parseInt(badRequestCode),
+              testData: edgeCaseData,
+              assertions: [
+                `response.status.toBe(${badRequestCode})`,
+                'response.body.error.toBeDefined()',
+                'response.body.message.toContain("validation")'
+              ],
+              priority: 'medium',
+              tags: ['api', 'edge', 'validation', method]
+            });
+          }
+        }
+
         // Generate security test cases
-        if (settings.includeSecurity) {
+        if (settings.includeSecurity && (operation.security || apiSpec.security)) {
           testCases.push({
             id: `test-${testId++}`,
             name: `${method.toUpperCase()} ${path} - Unauthorized Access`,
@@ -108,12 +142,12 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
             method: method.toUpperCase(),
             endpoint: path,
             scenario: 'Should return 401 when no authentication provided',
-            expectedStatus: 401,
-            testData: null,
+            expectedStatus: parseInt(unauthorizedCode),
+            testData: ['post', 'put', 'patch'].includes(method) ? generateValidTestData(operation, apiSpec) : null,
             assertions: [
-              'response.status).toBe(401',
-              'response.body.error).toBeDefined(',
-              'response.headers["www-authenticate"]).toBeDefined('
+              `response.status.toBe(${unauthorizedCode})`,
+              'response.body.error.toBeDefined()',
+              'response.headers["www-authenticate"].toBeDefined()'
             ],
             priority: 'high',
             tags: ['api', 'security', 'authentication', method]
@@ -130,12 +164,12 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
             method: method.toUpperCase(),
             endpoint: path,
             scenario: 'Should respond within 2 seconds',
-            expectedStatus: 200,
+            expectedStatus: parseInt(successCode),
             testData: null,
             assertions: [
-              'response.status).toBe(200',
-              'response.duration).toBeLessThan(2000',
-              'response.body).toBeDefined('
+              `response.status.toBe(${successCode})`,
+              'response.duration.toBeLessThan(2000)',
+              'response.body.toBeDefined()'
             ],
             priority: 'low',
             tags: ['api', 'performance', 'timing', method]
@@ -144,27 +178,78 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
       });
     });
 
+    // Limit tests per endpoint
+    const testsByEndpoint = testCases.reduce((acc, test) => {
+      const key = `${test.method} ${test.endpoint}`;
+      acc[key] = acc[key] || [];
+      acc[key].push(test);
+      return acc;
+    }, {} as Record<string, TestCase[]>);
+
+    const limitedTestCases = Object.values(testsByEndpoint).flatMap(tests =>
+      tests.slice(0, settings.maxTestsPerEndpoint)
+    );
+
     setGenerating(false);
-    onTestCasesGenerated(testCases);
+    onTestCasesGenerated(limitedTestCases);
   };
 
   const generateValidTestData = (operation: any, spec: ApiSpec) => {
-    // Simple test data generation based on schema
     if (operation.requestBody?.content?.['application/json']?.schema) {
       const schema = operation.requestBody.content['application/json'].schema;
-      
-      if (schema.$ref) {
-        const schemaName = schema.$ref.split('/').pop();
-        const schemaDefinition = spec.components?.schemas?.[schemaName];
-        
-        if (schemaDefinition?.properties) {
-          const testData: any = {};
-          Object.entries(schemaDefinition.properties).forEach(([key, prop]: [string, any]) => {
+      const schemaDefinition = schema.$ref
+        ? spec.components?.schemas?.[schema.$ref.split('/').pop()]
+        : schema;
+
+      if (schemaDefinition?.properties) {
+        const testData: any = {};
+        Object.entries(schemaDefinition.properties).forEach(([key, prop]: [string, any]) => {
+          switch (prop.type) {
+            case 'string':
+              testData[key] = prop.example || (prop.enum ? prop.enum[0] : `test_${key}`);
+              break;
+            case 'integer':
+            case 'number':
+              testData[key] = prop.example || (prop.minimum ? prop.minimum + 1 : 123);
+              break;
+            case 'boolean':
+              testData[key] = prop.example !== undefined ? prop.example : true;
+              break;
+            case 'array':
+              testData[key] = prop.example || [];
+              break;
+            case 'object':
+              testData[key] = prop.example || {};
+              break;
+            default:
+              testData[key] = prop.example || `test_${key}`;
+          }
+        });
+        return testData;
+      }
+    }
+    return { name: 'test_data', value: 'example' };
+  };
+
+  const generateInvalidTestData = (operation: any, spec: ApiSpec) => {
+    if (operation.requestBody?.content?.['application/json']?.schema) {
+      const schema = operation.requestBody.content['application/json'].schema;
+      const schemaDefinition = schema.$ref
+        ? spec.components?.schemas?.[schema.$ref.split('/').pop()]
+        : schema;
+
+      if (schemaDefinition?.required) {
+        const testData: any = {};
+        // Omit a required field to trigger validation error
+        const requiredField = schemaDefinition.required[0];
+        Object.entries(schemaDefinition.properties).forEach(([key, prop]: [string, any]) => {
+          if (key !== requiredField) {
             switch (prop.type) {
               case 'string':
                 testData[key] = prop.example || `test_${key}`;
                 break;
               case 'integer':
+              case 'number':
                 testData[key] = prop.example || 123;
                 break;
               case 'boolean':
@@ -173,13 +258,85 @@ const TestCaseGenerator: React.FC<Props> = ({ apiSpec, onTestCasesGenerated }) =
               default:
                 testData[key] = prop.example || `test_${key}`;
             }
-          });
-          return testData;
-        }
+          }
+        });
+        return testData;
       }
     }
-    
-    return { name: 'test_data', value: 'example' };
+    return { invalidField: 'invalid_value' };
+  };
+
+  const generateEdgeCaseTestData = (operation: any, spec: ApiSpec) => {
+    if (operation.requestBody?.content?.['application/json']?.schema) {
+      const schema = operation.requestBody.content['application/json'].schema;
+      const schemaDefinition = schema.$ref
+        ? spec.components?.schemas?.[schema.$ref.split('/').pop()]
+        : schema;
+
+      if (schemaDefinition?.properties) {
+        const testData: any = {};
+        Object.entries(schemaDefinition.properties).forEach(([key, prop]: [string, any]) => {
+          switch (prop.type) {
+            case 'string':
+              if (prop.maxLength) {
+                testData[key] = 'a'.repeat(prop.maxLength + 1); // Exceed max length
+              } else if (prop.minLength) {
+                testData[key] = ''; // Empty string for minLength
+              } else {
+                testData[key] = prop.example || `test_${key}`;
+              }
+              break;
+            case 'integer':
+            case 'number':
+              if (prop.maximum) {
+                testData[key] = prop.maximum + 1; // Exceed maximum
+              } else if (prop.minimum) {
+                testData[key] = prop.minimum - 1; // Below minimum
+              } else {
+                testData[key] = prop.example || 123;
+              }
+              break;
+            case 'boolean':
+              testData[key] = prop.example !== undefined ? prop.example : true;
+              break;
+            default:
+              testData[key] = prop.example || `test_${key}`;
+          }
+        });
+        return testData;
+      }
+    }
+    return null;
+  };
+
+  const generateResponseAssertions = (operation: any, spec: ApiSpec, testData: any) => {
+    const assertions: string[] = [];
+    const responseSchema = operation.responses?.['200']?.content?.['application/json']?.schema;
+    if (responseSchema) {
+      const schemaDefinition = responseSchema.$ref
+        ? spec.components?.schemas?.[responseSchema.$ref.split('/').pop()]
+        : responseSchema;
+
+      if (schemaDefinition?.properties && testData) {
+        Object.entries(schemaDefinition.properties).forEach(([key, prop]: [string, any]) => {
+          if (testData[key]) {
+            switch (prop.type) {
+              case 'string':
+                assertions.push(`response.body.${key}.toBe('${testData[key]}')`);
+                break;
+              case 'integer':
+              case 'number':
+                assertions.push(`response.body.${key}.toBe(${testData[key]})`);
+                break;
+              case 'boolean':
+                assertions.push(`response.body.${key}.toBe(${testData[key]})`);
+                break;
+            }
+          }
+        });
+      }
+    }
+    return assertions;
   };
 
   return (

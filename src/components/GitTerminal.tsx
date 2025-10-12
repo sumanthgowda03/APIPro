@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Terminal, GitBranch, Upload, Download, RefreshCw } from 'lucide-react';
+import { Terminal, GitBranch } from 'lucide-react'; // Removed Play since we're dropping Jenkins-specific icon
 
 interface Command {
   id: string;
@@ -15,21 +15,11 @@ const GitTerminal: React.FC = () => {
     {
       id: '1',
       input: 'git status',
-      output: `On branch main
-Your branch is up to date with 'origin/main'.
+      output: `On branch master
+Your branch is up to date with 'origin/master'.
 
-Changes not staged for commit:
-  (use "git add <file>..." to update what will be committed)
-  (use "git restore <file>..." to discard changes in working directory)
-        modified:   tests/api-tests.json
-        modified:   collections/postman-collection.json
-
-Untracked files:
-  (use "git add <file>..." to include in what will be committed)
-        results/test-results.xml
-        reports/coverage-report.html
-
-no changes added to commit (use "git add ." or "git commit -a")`,
+No commits yet
+working tree clean`,
       timestamp: new Date(Date.now() - 60000),
       type: 'info'
     }
@@ -61,7 +51,6 @@ no changes added to commit (use "git add ." or "git commit -a")`,
     const trimmedInput = input.trim();
     if (!trimmedInput) return;
 
-    // Add to history
     setCommandHistory(prev => [...prev, trimmedInput]);
     setHistoryIndex(-1);
 
@@ -78,25 +67,42 @@ no changes added to commit (use "git add ." or "git commit -a")`,
     setIsExecuting(true);
 
     try {
-      // Call backend API to execute the Git command
-      const response = await fetch('/api/git/execute', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ command: trimmedInput }),
-      });
+      if (trimmedInput.toLowerCase().startsWith('docker ') || trimmedInput.toLowerCase().startsWith('compose ')) {
+        const dockerCommand = trimmedInput.toLowerCase().startsWith('compose ') 
+          ? `docker-compose ${trimmedInput.slice(8)}` 
+          : trimmedInput;
+        
+        const response = await fetch('/api/docker/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: dockerCommand }),
+        });
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        newCommand.output = data.output || 'Docker command executed!';
+        newCommand.type = data.success ? 'success' : 'error';
+      } else {
+        const response = await fetch('/api/git/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: trimmedInput }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        newCommand.output = data.output || 'No output received.';
+        newCommand.type = data.success ? 'success' : 'error';
       }
-
-      const data = await response.json();
-      newCommand.output = data.output || 'No output received.';
-      newCommand.type = data.success ? 'success' : 'error';
     } catch (error) {
       console.error('Error executing command:', error);
-      newCommand.output = `Error: Failed to execute command. ${error instanceof Error ? error.message : 'Unknown error'}. Ensure backend is running and Git is configured.`;
+      newCommand.output = `Error: Failed to execute command. ${error instanceof Error ? error.message : 'Unknown error'}. Ensure backend is running and configured for Git/Docker.`;
       newCommand.type = 'error';
     } finally {
       setIsExecuting(false);
@@ -141,7 +147,10 @@ no changes added to commit (use "git add ." or "git commit -a")`,
     { label: 'Commit', command: 'git commit -m "Update API tests"' },
     { label: 'Push', command: 'git push' },
     { label: 'Pull', command: 'git pull' },
-    { label: 'Log', command: 'git log --oneline' }
+    { label: 'Log', command: 'git log --oneline' },
+    { label: 'Docker Build', command: 'docker build -t my-api .' },
+    { label: 'Compose Up', command: 'docker-compose up -d' },
+    { label: 'Compose Down', command: 'docker-compose down' },
   ];
 
   if (!isOpen) {
@@ -161,9 +170,9 @@ no changes added to commit (use "git add ." or "git commit -a")`,
       <div className="flex items-center justify-between p-3 border-b border-gray-700 bg-gray-800 rounded-t-xl">
         <div className="flex items-center space-x-2">
           <Terminal className="w-5 h-5" />
-          <span className="text-sm font-semibold text-white">Git Terminal</span>
+          <span className="text-sm font-semibold text-white">Git & Docker Terminal</span>
           <GitBranch className="w-4 h-4 text-blue-400" />
-          <span className="text-xs text-blue-400">main</span>
+          <span className="text-xs text-blue-400">master</span>
         </div>
         <button
           onClick={() => setIsOpen(false)}
@@ -229,7 +238,7 @@ no changes added to commit (use "git add ." or "git commit -a")`,
             onKeyDown={handleKeyDown}
             disabled={isExecuting}
             className="flex-1 bg-transparent text-white outline-none disabled:opacity-50"
-            placeholder={isExecuting ? "Executing..." : "Enter git command..."}
+            placeholder={isExecuting ? "Executing..." : "Enter git or docker command..."}
           />
         </div>
       </div>
